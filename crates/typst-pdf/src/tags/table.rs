@@ -12,7 +12,7 @@ use typst_syntax::Span;
 use crate::tags::util::PropertyValCopied;
 use crate::tags::{BBoxCtx, TableId, TagNode};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TableCtx {
     pub id: TableId,
     pub summary: Option<String>,
