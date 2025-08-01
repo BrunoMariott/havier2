@@ -18,7 +18,11 @@
                     - Annotation: page=0 index=0
                     - Tag: Lbl
                       /K:
-                        - Content: page=0 mcid=2
+                        - Tag: Span
+                          /BaselineShift:   3.500
+                          /LineHeight:   6.000
+                          /K:
+                            - Content: page=0 mcid=2
                 - Tag: Note
                   /K:
                     - Tag: Link
@@ -26,7 +30,11 @@
                         - Annotation: page=0 index=1
                         - Tag: Lbl
                           /K:
-                            - Content: page=0 mcid=12
+                            - Tag: Span
+                              /BaselineShift:   2.975
+                              /LineHeight:   5.100
+                              /K:
+                                - Content: page=0 mcid=12
                     - Content: page=0 mcid=13
                 - Content: page=0 mcid=3
     - Tag: L
@@ -64,4 +72,3 @@
         - Tag: LBody
           /K:
             - Content: page=0 mcid=11
-- Artifact
