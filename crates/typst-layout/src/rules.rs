@@ -392,9 +392,7 @@ const FOOTNOTE_RULE: ShowFn<FootnoteElem> = |elem, engine, styles| {
     let (dest, num) = elem.realize(engine, styles)?;
     let alt = FootnoteElem::alt_text(styles, &num.plain_text());
     let sup = PdfMarkerTag::Label(SuperElem::new(num).pack().spanned(span));
-    let note = HElem::hole().clone() + sup.linked(dest, Some(alt));
-    let decl_loc = elem.declaration_location(engine).unwrap();
-    Ok(PdfMarkerTag::FootnoteRef(decl_loc, note))
+    Ok(HElem::hole().clone() + sup.linked(dest, Some(alt)))
 };
 
 const FOOTNOTE_ENTRY_RULE: ShowFn<FootnoteEntry> = |elem, engine, styles| {
