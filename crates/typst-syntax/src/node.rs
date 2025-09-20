@@ -236,7 +236,7 @@ impl SyntaxNode {
     }
 
     /// The number of descendants, including the node itself.
-    pub(super) fn descendants(&self) -> usize {
+    pub(super) fn descendants(&self) -> u64 {
         match &self.0 {
             Repr::Leaf(_) | Repr::Error(_) => 1,
             Repr::Inner(inner) => inner.descendants,
@@ -270,8 +270,8 @@ impl SyntaxNode {
         &mut self,
         prev_len: usize,
         new_len: usize,
-        prev_descendants: usize,
-        new_descendants: usize,
+        prev_descendants: u64,
+        new_descendants: u64,
     ) {
         if let Repr::Inner(inner) = &mut self.0 {
             Arc::make_mut(inner).update_parent(
@@ -357,7 +357,7 @@ struct InnerNode {
     /// The node's span.
     span: Span,
     /// The number of nodes in the whole subtree, including this node.
-    descendants: usize,
+    descendants: u64,
     /// Whether this node or any of its children are erroneous.
     erroneous: bool,
     /// The upper bound of this node's numbering range.
@@ -416,7 +416,7 @@ impl InnerNode {
             Some(range) => self.children[range.clone()]
                 .iter()
                 .map(SyntaxNode::descendants)
-                .sum::<usize>(),
+                .sum::<u64>(),
             None => self.descendants,
         };
 
@@ -424,9 +424,9 @@ impl InnerNode {
         // possible, we try to fit all numbers into the left half of `within`
         // so that there is space for future insertions.
         let space = within.end - within.start;
-        let mut stride = space / (2 * descendants as u64);
+        let mut stride = space / (2 * descendants);
         if stride == 0 {
-            stride = space / self.descendants as u64;
+            stride = space / self.descendants;
             if stride == 0 {
                 return Err(Unnumberable);
             }
@@ -444,7 +444,7 @@ impl InnerNode {
         // Number the children.
         let len = self.children.len();
         for child in &mut self.children[range.unwrap_or(0..len)] {
-            let end = start + child.descendants() as u64 * stride;
+            let end = start + child.descendants() * stride;
             child.numberize(id, start..end)?;
             start = end;
         }
@@ -507,8 +507,8 @@ impl InnerNode {
 
         // Compute the new number of descendants.
         self.descendants = self.descendants
-            + replacement.iter().map(SyntaxNode::descendants).sum::<usize>()
-            - superseded.iter().map(SyntaxNode::descendants).sum::<usize>();
+            + replacement.iter().map(SyntaxNode::descendants).sum::<u64>()
+            - superseded.iter().map(SyntaxNode::descendants).sum::<u64>();
 
         // Determine whether we're still erroneous after the replacement. That's
         // the case if
@@ -576,8 +576,8 @@ impl InnerNode {
         &mut self,
         prev_len: usize,
         new_len: usize,
-        prev_descendants: usize,
-        new_descendants: usize,
+        prev_descendants: u64,
+        new_descendants: u64,
     ) {
         self.len = self.len + new_len - prev_len;
         self.descendants = self.descendants + new_descendants - prev_descendants;
