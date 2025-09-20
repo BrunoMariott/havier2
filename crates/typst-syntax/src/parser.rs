@@ -47,7 +47,7 @@ fn markup(p: &mut Parser, at_start: bool, wrap_trivia: bool, stop_set: SyntaxSet
 fn markup_exprs(p: &mut Parser, mut at_start: bool, stop_set: SyntaxSet) {
     debug_assert!(stop_set.contains(SyntaxKind::End));
     at_start |= p.had_newline();
-    let mut nesting: usize = 0;
+    let mut nesting: u64 = 0;
     // Keep going if we're at a nested right-bracket regardless of the stop set.
     while !p.at_set(stop_set) || (nesting > 0 && p.at(SyntaxKind::RightBracket)) {
         markup_expr(p, at_start, &mut nesting);
@@ -60,7 +60,7 @@ pub(super) fn reparse_markup(
     text: &str,
     range: Range<usize>,
     at_start: &mut bool,
-    nesting: &mut usize,
+    nesting: &mut u64,
     top_level: bool,
 ) -> Option<Vec<SyntaxNode>> {
     let mut p = Parser::new(text, range.start, SyntaxMode::Markup);
@@ -79,7 +79,7 @@ pub(super) fn reparse_markup(
 /// Parses a single markup expression. This includes markup elements like text,
 /// headings, strong/emph, lists/enums, etc. This is also the entry point for
 /// parsing math equations and embedded code expressions.
-fn markup_expr(p: &mut Parser, at_start: bool, nesting: &mut usize) {
+fn markup_expr(p: &mut Parser, at_start: bool, nesting: &mut u64) {
     match p.current() {
         SyntaxKind::LeftBracket => {
             *nesting += 1;
@@ -647,7 +647,7 @@ fn code_expr(p: &mut Parser) {
 }
 
 /// Parses a code expression with at least the given precedence.
-fn code_expr_prec(p: &mut Parser, atomic: bool, min_prec: usize) {
+fn code_expr_prec(p: &mut Parser, atomic: bool, min_prec: u8) {
     let m = p.marker();
     if !atomic && p.at_set(set::UNARY_OP) {
         let op = ast::UnOp::from_kind(p.current()).unwrap();
