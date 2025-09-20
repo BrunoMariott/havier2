@@ -226,7 +226,7 @@ fn next_at_start(node: &SyntaxNode, at_start: &mut bool) {
 }
 
 /// Update `nesting` based on the node.
-fn next_nesting(node: &SyntaxNode, nesting: &mut usize) {
+fn next_nesting(node: &SyntaxNode, nesting: &mut u64) {
     if node.kind() == SyntaxKind::Text {
         match node.text().as_str() {
             "[" => *nesting += 1,
