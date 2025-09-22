@@ -176,16 +176,18 @@ const TERMS_RULE: ShowFn<TermsElem> = |elem, _, styles| {
     for child in elem.children.iter() {
         let mut seq = vec![];
         seq.extend(unpad.clone());
-        seq.push(PdfMarkerTag::ListItemLabel(child.term.clone().strong()));
-        seq.push(separator.clone());
-        seq.push(PdfMarkerTag::ListItemBody(child.description.clone()));
+        seq.push(PdfMarkerTag::TermsItemLabel(child.term.clone().strong()));
+        seq.push(ArtifactElem::new(separator.clone()).pack());
+        seq.push(child.description.clone());
 
         // Text in wide term lists shall always turn into paragraphs.
         if !tight {
             seq.push(ParbreakElem::shared().clone());
         }
 
-        children.push(StackChild::Block(Content::sequence(seq)));
+        let item =
+            PdfMarkerTag::TermsItemBody(Content::sequence(seq).spanned(child.span()));
+        children.push(StackChild::Block(item));
     }
 
     let padding =

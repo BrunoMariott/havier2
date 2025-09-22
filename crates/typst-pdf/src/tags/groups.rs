@@ -122,6 +122,8 @@ impl Groups {
             GroupKind::List(..) => false,
             GroupKind::ListItemLabel(..) => false,
             GroupKind::ListItemBody(..) => false,
+            GroupKind::TermsItemLabel(..) => false,
+            GroupKind::TermsItemBody(..) => false,
             GroupKind::BibEntry(..) => false,
             GroupKind::Figure(..) => false,
             GroupKind::FigureCaption(..) => false,
@@ -198,6 +200,8 @@ impl Groups {
             | GroupKind::List(..)
             | GroupKind::ListItemLabel(..)
             | GroupKind::ListItemBody(..)
+            | GroupKind::TermsItemLabel(..)
+            | GroupKind::TermsItemBody(..)
             | GroupKind::BibEntry(..)
             | GroupKind::Figure(..)
             | GroupKind::FigureCaption(..)
@@ -365,6 +369,8 @@ pub enum GroupKind {
     List(ListId, ListNumbering, Option<Lang>),
     ListItemLabel(Option<Lang>),
     ListItemBody(Option<Lang>),
+    TermsItemLabel(Option<Lang>),
+    TermsItemBody(Option<GroupId>, Option<Lang>),
     BibEntry(Option<Lang>),
     Figure(FigureId, BBoxId, Option<Lang>),
     /// The figure caption has a bbox so marked content sequences won't expand
@@ -395,6 +401,8 @@ impl std::fmt::Debug for GroupKind {
             Self::List(..) => write!(f, "List"),
             Self::ListItemLabel(..) => write!(f, "ListItemLabel"),
             Self::ListItemBody(..) => write!(f, "ListItemBody"),
+            Self::TermsItemLabel(..) => write!(f, "TermsItemLabel"),
+            Self::TermsItemBody(..) => write!(f, "TermsItemBody"),
             Self::BibEntry(..) => write!(f, "BibEntry"),
             Self::Figure(..) => write!(f, "Figure"),
             Self::FigureCaption(..) => write!(f, "FigureCaption"),
@@ -455,6 +463,8 @@ impl GroupKind {
             GroupKind::List(_, _, lang) => *lang,
             GroupKind::ListItemLabel(lang) => *lang,
             GroupKind::ListItemBody(lang) => *lang,
+            GroupKind::TermsItemLabel(lang) => *lang,
+            GroupKind::TermsItemBody(_, lang) => *lang,
             GroupKind::BibEntry(lang) => *lang,
             GroupKind::Figure(_, _, lang) => *lang,
             GroupKind::FigureCaption(_, lang) => *lang,
@@ -482,6 +492,8 @@ impl GroupKind {
             GroupKind::List(_, _, lang) => lang,
             GroupKind::ListItemLabel(lang) => lang,
             GroupKind::ListItemBody(lang) => lang,
+            GroupKind::TermsItemLabel(lang) => lang,
+            GroupKind::TermsItemBody(_, lang) => lang,
             GroupKind::BibEntry(lang) => lang,
             GroupKind::Figure(_, _, lang) => lang,
             GroupKind::FigureCaption(_, lang) => lang,
