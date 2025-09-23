@@ -1,6 +1,7 @@
 use std::any::TypeId;
 use std::ffi::OsStr;
 use std::fmt::{self, Debug, Formatter};
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
@@ -16,7 +17,7 @@ use indexmap::IndexMap;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use smallvec::{SmallVec, smallvec};
 use typst_syntax::{Span, Spanned, SyntaxMode};
-use typst_utils::{ManuallyHash, PicoStr};
+use typst_utils::{ManuallyHash, NonZeroExt, PicoStr};
 
 use crate::World;
 use crate::diag::{
@@ -189,6 +190,48 @@ impl BibliographyElem {
             }
         }
         vec
+    }
+}
+
+impl Packed<BibliographyElem> {
+    /// Produces the heading for the bibliography, if any.
+    pub fn realize_title(&self, styles: StyleChain) -> Option<Content> {
+        let span = self.span();
+        self.title
+            .get_ref(styles)
+            .clone()
+            .unwrap_or_else(|| {
+                Some(TextElem::packed(Packed::<BibliographyElem>::local_name_in(styles)))
+            })
+            .map(|title| {
+                HeadingElem::new(title)
+                    .with_depth(NonZeroUsize::ONE)
+                    .pack()
+                    .spanned(span)
+            })
+    }
+
+    /// Fetches and validates the bibliography works.
+    pub fn realize_works(
+        &self,
+        engine: &mut Engine,
+        styles: StyleChain,
+    ) -> SourceResult<std::sync::Arc<Works>> {
+        let span = self.span();
+        let works = Works::generate(engine).at(span)?;
+        if works.references.is_none() {
+            return Err(match self.style.get_ref(styles).source {
+                CslSource::Named(style, _) => eco_format!(
+                    "CSL style \"{}\" is not suitable for bibliographies",
+                    style.display_name()
+                ),
+                CslSource::Normal(..) => {
+                    "CSL style is not suitable for bibliographies".into()
+                }
+            })
+            .at(span);
+        }
+        Ok(works)
     }
 }
 
@@ -521,16 +564,27 @@ impl IntoValue for CslSource {
     }
 }
 
+/// Lists all references in the bibliography, with optional prefix
+type References = Vec<(Option<Content>, Content)>;
+
+/// Maps from the location of a citation group to its rendered content.
+type CitationLocationContentMap = FxHashMap<Location, SourceResult<Content>>;
+
+/// Maps from an item key to the location in the bibliography of that item.
+type CitationKeyReferenceLocationMap = FxHashMap<EcoString, Location>;
+
 /// Fully formatted citations and references, generated once (through
 /// memoization) for the whole document. This setup is necessary because
 /// citation formatting is inherently stateful and we need access to all
 /// citations to do it.
 pub struct Works {
     /// Maps from the location of a citation group to its rendered content.
-    pub citations: FxHashMap<Location, SourceResult<Content>>,
+    pub citations: CitationLocationContentMap,
     /// Lists all references in the bibliography, with optional prefix, or
     /// `None` if the citation style can't be used for bibliographies.
-    pub references: Option<Vec<(Option<Content>, Content)>>,
+    pub references: Option<References>,
+    /// Maps from an item key to the location in the bibliography of that item.
+    pub locations: CitationKeyReferenceLocationMap,
     /// Whether the bibliography should have hanging indent.
     pub hanging_indent: bool,
 }
@@ -732,25 +786,25 @@ impl<'a> Generator<'a> {
 
     /// Displays hayagriva's output as content for the citations and references.
     fn display(&mut self, rendered: &hayagriva::Rendered) -> StrResult<Works> {
-        let citations = self.display_citations(rendered)?;
+        let (citations, locations) = self.display_citations(rendered)?;
         let references = self.display_references(rendered)?;
         let hanging_indent =
             rendered.bibliography.as_ref().is_some_and(|b| b.hanging_indent);
-        Ok(Works { citations, references, hanging_indent })
+        Ok(Works { citations, references, locations, hanging_indent })
     }
 
     /// Display the citation groups.
     fn display_citations(
         &mut self,
         rendered: &hayagriva::Rendered,
-    ) -> StrResult<FxHashMap<Location, SourceResult<Content>>> {
+    ) -> StrResult<(CitationLocationContentMap, CitationKeyReferenceLocationMap)> {
         // Determine for each citation key where in the bibliography it is,
         // so that we can link there.
         let mut links = FxHashMap::default();
         if let Some(bibliography) = &rendered.bibliography {
             let location = self.bibliography.location().unwrap();
             for (k, item) in bibliography.items.iter().enumerate() {
-                links.insert(item.key.as_str(), location.variant(k + 1));
+                links.insert(item.key.clone().into(), location.variant(k + 1));
             }
         }
 
@@ -788,7 +842,7 @@ impl<'a> Generator<'a> {
             output.insert(info.location, Ok(content));
         }
 
-        Ok(output)
+        Ok((output, links))
     }
 
     /// Display the bibliography references.

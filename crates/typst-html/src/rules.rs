@@ -12,10 +12,10 @@ use typst_library::layout::{
     BlockBody, BlockElem, BoxElem, HElem, OuterVAlignment, Sizing,
 };
 use typst_library::model::{
-    Attribution, CiteElem, CiteGroup, Destination, EmphElem, EnumElem, FigureCaption,
-    FigureElem, FootnoteElem, FootnoteEntry, HeadingElem, LinkElem, LinkTarget, ListElem,
-    OutlineElem, OutlineEntry, OutlineNode, ParElem, ParbreakElem, QuoteElem, RefElem,
-    StrongElem, TableCell, TableElem, TermsElem, TitleElem,
+    Attribution, BibliographyElem, CiteElem, CiteGroup, Destination, EmphElem, EnumElem,
+    FigureCaption, FigureElem, FootnoteElem, FootnoteEntry, HeadingElem, LinkElem,
+    LinkTarget, ListElem, OutlineElem, OutlineEntry, OutlineNode, ParElem, ParbreakElem,
+    QuoteElem, RefElem, StrongElem, TableCell, TableElem, TermsElem, TitleElem,
 };
 use typst_library::text::{
     HighlightElem, LinebreakElem, OverlineElem, RawElem, RawLine, SmallcapsElem,
@@ -51,6 +51,7 @@ pub fn register(rules: &mut NativeRuleMap) {
     rules.register(Html, OUTLINE_ENTRY_RULE);
     rules.register(Html, REF_RULE);
     rules.register(Html, CITE_GROUP_RULE);
+    rules.register(Html, BIBLIOGRAPHY_RULE);
     rules.register(Html, TABLE_RULE);
 
     // Text.
@@ -436,7 +437,66 @@ const OUTLINE_ENTRY_RULE: ShowFn<OutlineEntry> = |elem, engine, styles| {
 
 const REF_RULE: ShowFn<RefElem> = |elem, engine, styles| elem.realize(engine, styles);
 
-const CITE_GROUP_RULE: ShowFn<CiteGroup> = |elem, engine, _| elem.realize(engine);
+const CITE_GROUP_RULE: ShowFn<CiteGroup> = |elem, engine, _| {
+    let (dest, content) = elem.realize(engine)?;
+
+    if let Some(bibliography_destination) = dest {
+        let link = LinkElem::new(bibliography_destination.into(), content)
+            .pack()
+            .styled(HtmlElem::role.set(Some("doc-biblioref".into())));
+        return Ok(link);
+    }
+
+    Ok(content)
+};
+
+const BIBLIOGRAPHY_RULE: ShowFn<BibliographyElem> = |elem, engine, styles| {
+    let span = elem.span();
+    let mut content_sequence = vec![];
+
+    // Add title if set
+    if let Some(title) = elem.realize_title(styles) {
+        content_sequence.push(title);
+    }
+
+    // Add bibliography references as a list
+    let works = elem.realize_works(engine, styles)?;
+    let references = works.references.as_ref().unwrap();
+
+    let list_items = references.iter().map(|(prefix, reference)| {
+        let mut item_content = vec![];
+
+        if let Some(prefix) = prefix {
+            // Create backlink from bibliography entry to first citation occurrence
+            let prefix_content = HtmlElem::new(tag::span)
+                .with_body(Some(prefix.clone()))
+                .pack()
+                .spanned(span);
+
+            item_content.push(prefix_content);
+            item_content.push(SpaceElem::shared().clone());
+        }
+
+        item_content.push(reference.clone());
+
+        HtmlElem::new(tag::li)
+            .with_body(Some(Content::sequence(item_content)))
+            .pack()
+            .spanned(span)
+    });
+
+    let bibliography_list = HtmlElem::new(tag::ul)
+        .with_body(Some(Content::sequence(list_items)))
+        .pack()
+        .spanned(span);
+
+    content_sequence.push(bibliography_list);
+
+    Ok(HtmlElem::new(tag::section)
+        .with_attr(attr::role, "doc-bibliography")
+        .with_body(Some(Content::sequence(content_sequence)))
+        .pack())
+};
 
 const TABLE_RULE: ShowFn<TableElem> = |elem, engine, styles| {
     Ok(show_cellgrid(table_to_cellgrid(elem, engine, styles)?, styles))
