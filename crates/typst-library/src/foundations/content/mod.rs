@@ -29,7 +29,7 @@ use crate::foundations::{
     Context, Dict, IntoValue, Label, Property, Recipe, RecipeIndex, Repr, Selector, Str,
     Style, StyleChain, Styles, Value, func, repr, scope, ty,
 };
-use crate::introspection::Location;
+use crate::introspection::{Locatable, Location};
 use crate::layout::{AlignElem, Alignment, Axes, Length, MoveElem, PadElem, Rel, Sides};
 use crate::model::{Destination, EmphElem, LinkElem, StrongElem};
 use crate::pdf::{ArtifactElem, ArtifactKind};
@@ -465,8 +465,12 @@ impl Content {
     }
 
     /// Link the content somewhere.
-    pub fn linked(self, dest: Destination) -> Self {
-        self.set(LinkElem::current, Some(dest))
+    pub fn linked(self, dest: Destination, alt: Option<EcoString>) -> Self {
+        let span = self.span();
+        LinkMarker::new(self, alt)
+            .pack()
+            .spanned(span)
+            .set(LinkElem::current, Some(dest))
     }
 
     /// Set alignments for this content.
@@ -766,6 +770,16 @@ impl Repr for StyledElem {
     fn repr(&self) -> EcoString {
         eco_format!("styled(child: {}, ..)", self.child.repr())
     }
+}
+
+/// An element that associates the body of a link with the destination.
+#[elem(Locatable)]
+pub struct LinkMarker {
+    /// The content.
+    #[required]
+    pub body: Content,
+    #[required]
+    pub alt: Option<EcoString>,
 }
 
 impl<T: NativeElement> IntoValue for T {
