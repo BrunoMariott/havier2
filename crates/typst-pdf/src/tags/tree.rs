@@ -24,8 +24,8 @@ use typst_syntax::Span;
 
 use crate::PdfOptions;
 use crate::tags::context::{self, BBoxId, Ctx, GridCtx, ListCtx, OutlineCtx, TableCtx};
-use crate::tags::util::{ArtifactKindExt, PropertyOptRef, PropertyValCloned, PropertyValCopied};
-use crate::tags::{BBoxCtx, GroupId, GroupKind, Groups};
+use crate::tags::util::{ArtifactKindExt, PropertyValCopied};
+use crate::tags::{BBoxCtx, FigureCtx, GroupId, GroupKind, Groups};
 
 pub struct Tree {
     /// Points at the current group in the `progressions` list.
@@ -230,7 +230,7 @@ pub fn step<S: Step>(tree: &mut Tree, surface: &mut Surface) {
 
             tree.state.push(TreeState { current_artifact, bbox_stack });
 
-            // Reopen any artifact in the next location.
+            // Reopen any artifact in the logical child.
             if let Some(ty) = tree.parent_artifact() {
                 surface.start_tagged(ContentTag::Artifact(ty));
             }
@@ -238,21 +238,19 @@ pub fn step<S: Step>(tree: &mut Tree, surface: &mut Surface) {
         StepKind::LeaveLogicalChild => {
             // This moves back to the previous location in the tree.
 
-            // Logical children groups are always properly nested by
-            // construction because they are frames, and thus cannot span across
-            // regions. This means we can find the right logical child by just
-            // walking up in the parent hierarchy.
-            let mut current = prev;
-            loop {
-                let group = tree.groups.get(current);
-                if matches!(group.kind, GroupKind::LogicalChild) {
-                    close_group(tree, surface, prev);
-                    break;
-                }
-                current = group.parent;
+            // The stack within a logical child, could also be unfinished, in
+            // which case a `BreakKind::Unfinished` is inserted to close the
+            // `LogicalChild` group.
+            if let Some(brk) = tree.breaks.get(tree.break_cursor)
+                && brk.progression_idx as usize == tree.prog_cursor
+            {
+                tree.break_cursor += 1;
+                step_break(tree, surface, prev, next, *brk);
+            } else {
+                close_group(tree, surface, prev);
             }
 
-            // Close any artifact.
+            // Close any artifact in the logical child.
             if tree.state.current_artifact.is_some() {
                 surface.end_tagged();
             }
@@ -260,7 +258,7 @@ pub fn step<S: Step>(tree: &mut Tree, surface: &mut Surface) {
             // Just pop the state off.
             tree.state.pop();
 
-            // Reopen any artifact.
+            // Reopen any artifact in the restored location of the tree.
             if let Some(ty) = tree.parent_artifact() {
                 surface.start_tagged(ContentTag::Artifact(ty));
             }
@@ -399,7 +397,19 @@ fn close_group(tree: &mut Tree, surface: &mut Surface, id: GroupId) -> GroupId {
             let list_ctx = tree.ctx.lists.get_mut(list);
             list_ctx.push_bib_entry(&mut tree.groups, parent, id);
         }
-        GroupKind::Figure(..) => {
+        GroupKind::Figure(figure, ..) => {
+            context::build_figure(tree, *figure, parent, id);
+        }
+        GroupKind::FigureCaption(..) => {
+            let parent_group = tree.groups.get_mut(parent);
+            if let GroupKind::Figure(figure, _, _) = &mut parent_group.kind {
+                let figure_ctx = tree.ctx.figures.get_mut(*figure);
+                figure_ctx.caption = Some(id);
+            } else {
+                tree.groups.push_group(parent, id);
+            }
+        }
+        GroupKind::Image(..) => {
             tree.groups.push_group(parent, id);
         }
         GroupKind::Formula(..) => {
@@ -441,6 +451,10 @@ struct TreeBuilder<'a> {
     logical_children: FxHashMap<Location, SmallVec<[GroupId; 4]>>,
 
     stack: TagStack,
+    /// Currently only used for table/grid cells that are broken across multiple
+    /// regions, and thus can have opening/closing introspection tags that are
+    /// in completely different frames, due to the logical parenting mechanism.
+    unfinished_stacks: FxHashMap<Location, Vec<StackEntry>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -478,9 +492,10 @@ impl<'a> TreeBuilder<'a> {
             breaks: Vec::new(),
             groups,
             ctx: Ctx::new(),
+            logical_children: FxHashMap::default(),
 
             stack: TagStack::new(),
-            logical_children: FxHashMap::default(),
+            unfinished_stacks: FxHashMap::default(),
         }
     }
 
@@ -500,10 +515,6 @@ impl<'a> TreeBuilder<'a> {
 
     pub fn parent_kind(&self) -> &GroupKind {
         &self.groups.get(self.parent()).kind
-    }
-
-    pub fn parent_kind_mut(&mut self) -> &mut GroupKind {
-        &mut self.groups.get_mut(self.parent()).kind
     }
 
     pub fn insert_break(&mut self, kind: BreakKind) {
@@ -583,20 +594,21 @@ impl TagStack {
     }
 
     /// Remove all stack entries after the idx.
-    pub fn take_unfinished_stack(
-        &mut self,
-        idx: usize,
-    ) -> Option<std::vec::Drain<'_, StackEntry>> {
-        if idx + 1 < self.items.len() { Some(self.items.drain(idx + 1..)) } else { None }
+    pub fn take_unfinished_stack(&mut self, idx: usize) -> Option<Vec<StackEntry>> {
+        if idx + 1 < self.items.len() {
+            Some(self.items.drain(idx + 1..).collect())
+        } else {
+            None
+        }
     }
 }
 
 #[derive(Debug)]
-pub struct StackEntry {
+struct StackEntry {
     /// The location of the stack entry. If this is `None` the stack entry has
     /// to be manually popped.
-    pub loc: Option<Location>,
-    pub id: GroupId,
+    loc: Option<Location>,
+    id: GroupId,
 }
 
 pub fn build(document: &PagedDocument, options: &PdfOptions) -> SourceResult<Tree> {
@@ -606,6 +618,7 @@ pub fn build(document: &PagedDocument, options: &PdfOptions) -> SourceResult<Tre
     }
 
     assert!(tree.stack.is_empty(), "tags weren't properly closed");
+    assert!(tree.unfinished_stacks.is_empty(), "tags weren't properly closed");
     assert_eq!(
         tree.progressions.first(),
         tree.progressions.last(),
@@ -693,7 +706,7 @@ fn visit_group_frame(tree: &mut TreeBuilder, group: &GroupItem) -> SourceResult<
 
     let stack_idx = tree.stack.len();
     push_stack_entry(tree, None, id);
-    if let Some(stack) = tree.groups.take_unfinished_stack(parent_loc) {
+    if let Some(stack) = tree.unfinished_stacks.remove(&parent_loc) {
         tree.stack.extend(stack);
     }
     // Move to the top of the stack, including the pushed on unfinished stack.
@@ -702,7 +715,8 @@ fn visit_group_frame(tree: &mut TreeBuilder, group: &GroupItem) -> SourceResult<
     visit_frame(tree, &group.frame)?;
 
     if let Some(stack) = tree.stack.take_unfinished_stack(stack_idx) {
-        tree.groups.store_unfinished_stack(parent_loc, stack.collect());
+        tree.unfinished_stacks.insert(parent_loc, stack);
+        tree.insert_break(BreakKind::Unfinished { group_to_close: id });
     }
     tree.stack.pop().expect("stack entry");
     tree.progressions.push(prev);
@@ -734,11 +748,6 @@ fn progress_tree_start(tree: &mut TreeBuilder, elem: &Content) -> GroupId {
             PdfMarkerTagKind::OutlineBody => {
                 let id = tree.ctx.outlines.push(OutlineCtx::new());
                 push_stack(tree, elem, GroupKind::Outline(id, None))
-            }
-            PdfMarkerTagKind::FigureBody(alt) => {
-                let bbox = tree.ctx.new_bbox();
-                let kind = GroupKind::Figure(alt.clone(), bbox, None);
-                push_stack(tree, elem, kind)
             }
             PdfMarkerTagKind::Bibliography(numbered) => {
                 let numbering =
@@ -776,31 +785,16 @@ fn progress_tree_start(tree: &mut TreeBuilder, elem: &Content) -> GroupId {
         let id = tree.ctx.lists.push(ListCtx::new());
         push_stack(tree, elem, GroupKind::List(id, numbering, None))
     } else if let Some(figure) = elem.to_packed::<FigureElem>() {
-        if figure.caption.opt_ref().is_some() {
-            push_tag(tree, elem, Tag::NonStruct)
-        } else {
-            no_progress(tree)
-        }
+        let bbox = tree.ctx.new_bbox();
+        let figure = tree.ctx.figures.push(FigureCtx::new(figure.clone()));
+        push_stack(tree, elem, GroupKind::Figure(figure, bbox, None))
     } else if let Some(_) = elem.to_packed::<FigureCaption>() {
-        push_tag(tree, elem, Tag::Caption)
+        let bbox = tree.ctx.new_bbox();
+        push_stack(tree, elem, GroupKind::FigureCaption(bbox, None))
     } else if let Some(image) = elem.to_packed::<ImageElem>() {
-        let alt = image.alt.val_cloned();
-        if let GroupKind::Figure(figure_alt, ..) = tree.parent_kind_mut() {
-            if figure_alt.is_none() {
-                *figure_alt = alt;
-            }
-            no_progress(tree)
-        } else {
-            let bbox = tree.ctx.new_bbox();
-            push_stack(tree, elem, GroupKind::Figure(alt, bbox, None))
-        }
+        let bbox = tree.ctx.new_bbox();
+        push_stack(tree, elem, GroupKind::Image(image.clone(), bbox, None))
     } else if let Some(equation) = elem.to_packed::<EquationElem>() {
-        let alt = equation.alt.val_cloned();
-        if let GroupKind::Figure(figure_alt, ..) = tree.parent_kind_mut() {
-            if figure_alt.is_none() {
-                *figure_alt = alt;
-            }
-        }
         let bbox = tree.ctx.new_bbox();
         push_stack(tree, elem, GroupKind::Formula(equation.clone(), bbox, None))
     } else if let Some(table) = elem.to_packed::<TableElem>() {
@@ -936,12 +930,12 @@ fn progress_tree_end(tree: &mut TreeBuilder, loc: Location) -> SourceResult<Grou
     // Table/grid cells can only have overlapping tags if they are broken across
     // multiple regions. In that case store the unfinished stack entries, and
     // push them back on when processing the logical children.
-    let entry = &tree.stack[stack_idx];
-    let group = tree.groups.get(entry.id);
+    let entry_id = tree.stack[stack_idx].id;
+    let group = tree.groups.get(entry_id);
     if matches!(group.kind, GroupKind::TableCell(..) | GroupKind::GridCell(..)) {
-        tree.insert_break(BreakKind::Unfinished { group_to_close: entry.id });
         if let Some(stack) = tree.stack.take_unfinished_stack(stack_idx) {
-            tree.groups.store_unfinished_stack(loc, stack.collect());
+            tree.unfinished_stacks.insert(loc, stack);
+            tree.insert_break(BreakKind::Unfinished { group_to_close: entry_id });
         }
         tree.stack.pop().unwrap();
         return Ok(tree.parent());
