@@ -1,5 +1,6 @@
 use std::num::NonZeroU32;
 
+use ecow::EcoString;
 use typst_macros::{Cast, elem, func};
 use typst_utils::NonZeroExt;
 
@@ -8,7 +9,7 @@ use crate::diag::bail;
 use crate::engine::Engine;
 use crate::foundations::{Args, Construct, Content, NativeElement, Smart};
 use crate::introspection::Locatable;
-use crate::model::TableCell;
+use crate::model::{TableCell, TableElem};
 
 /// Mark content as a PDF artifact.
 // TODO: maybe generalize this and use it to mark html elements with `aria-hidden="true"`?
@@ -36,7 +37,17 @@ pub enum ArtifactKind {
     Other,
 }
 
-// TODO: feature gate
+/// Add a summary of the table's purpose and structure.
+/// This will be available for assistive techonologies (such as screen readers).
+#[func]
+pub fn table_summary(
+    #[named] summary: Option<EcoString>,
+    /// The table.
+    table: TableElem,
+) -> Content {
+    table.with_summary(summary).pack()
+}
+
 /// Explicity define this cell as a header cell.
 #[func]
 pub fn header_cell(
@@ -53,7 +64,6 @@ pub fn header_cell(
         .pack()
 }
 
-// TODO: feature gate
 /// Explicity define this cell as a data cell.
 #[func]
 pub fn data_cell(

@@ -117,6 +117,7 @@ impl SystemWorld {
                 .iter()
                 .map(|&feature| match feature {
                     Feature::Html => typst::Feature::Html,
+                    Feature::PdfAccessibility => typst::Feature::PdfAccessibility,
                 })
                 .collect();
 
